@@ -1,1 +1,280 @@
-<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pruebas NC Studio</title></head><body style="font-family:sans-serif;background:#111;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><h1 style="color:#F99824">Pruebas NC Studio</h1></body></html>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Informes RDAE</title>
+<style>
+  :root { --tinta:#1d2430; --suave:#5d6675; --linea:#dfe3ea; --fondo:#f5f6f8; --acento:#1f6feb; --ok:#1a7f37; --mal:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--tinta); background:var(--fondo); }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; }
+  h2 { font-size:1.1rem; margin:0 0 12px; }
+  p.sub { margin:0 0 28px; color:var(--suave); }
+  section { background:#fff; border:1px solid var(--linea); border-radius:12px; padding:20px; margin-bottom:20px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  input[type=password] { width:100%; max-width:320px; padding:10px 12px; border:1px solid var(--linea); border-radius:8px; font:inherit; }
+  #zona { border:2px dashed var(--linea); border-radius:12px; padding:28px 16px; text-align:center; color:var(--suave); cursor:pointer; transition:border-color .15s, background .15s; }
+  #zona.encima { border-color:var(--acento); background:#eef4ff; }
+  #zona strong { color:var(--tinta); }
+  table { width:100%; border-collapse:collapse; margin-top:14px; font-size:.95rem; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--linea); }
+  th { color:var(--suave); font-weight:600; }
+  td.num { font-variant-numeric:tabular-nums; }
+  button { font:inherit; font-weight:600; padding:11px 20px; border:0; border-radius:8px; background:var(--acento); color:#fff; cursor:pointer; margin-top:16px; }
+  button:disabled { background:#9aa4b2; cursor:not-allowed; }
+  #registro { margin-top:14px; font-size:.95rem; }
+  #registro div { padding:2px 0; }
+  .ok { color:var(--ok); } .mal { color:var(--mal); }
+  .falta { color:var(--suave); font-style:italic; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Informes RDAE</h1>
+  <p class="sub">Consulta externa · sube los 3 Excel cada vez que haya datos nuevos y se suman a lo que ya está guardado, sin repetir.</p>
+
+  <section>
+    <label for="clave">Clave</label>
+    <input id="clave" type="password" autocomplete="current-password">
+  </section>
+
+  <section>
+    <h2>Subir datos nuevos</h2>
+    <div id="zona" tabindex="0">
+      <strong>Arrastra aquí los 3 Excel</strong><br>o toca para elegirlos (citas, diagnósticos y procedimientos)
+      <input id="archivos" type="file" accept=".xls,.xlsx" multiple hidden>
+    </div>
+    <table id="tablaArchivos" hidden>
+      <thead><tr><th>Archivo</th><th>Es de</th><th>Filas</th><th>Fechas</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <button id="subir" disabled>Subir a Drive</button>
+    <div id="registro"></div>
+  </section>
+
+  <section>
+    <h2>Lo que hay guardado</h2>
+    <table id="tablaEstado">
+      <thead><tr><th>Tabla</th><th>Filas</th><th>Desde</th><th>Hasta</th></tr></thead>
+      <tbody><tr><td colspan="4" class="falta">Escribe la clave para ver el estado.</td></tr></tbody>
+    </table>
+  </section>
+</main>
+
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script>
+const URL_AS = 'https://script.google.com/macros/s/AKfycbymmQTx0y8vRHIrF6Hhob7mmJa3CE8AqnyXbHGvQv7FNCLrS67sYu1ce54SvHO54CZjDw/exec';
+const NOMBRES = { citas: 'Citas', diagnosticos: 'Diagnósticos', procedimientos: 'Procedimientos' };
+const ORDEN = ['citas', 'diagnosticos', 'procedimientos'];
+
+// Columnas con datos personales que nunca salen de esta computadora.
+const QUITAR = ['codigocliente', 'nombrepaciente', 'apellido1paciente', 'apellido2paciente',
+  'fechanacimiento', 'telefono', 'direccion', 'observacionbloqueo'];
+
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]/g, '');
+const bonito = s => String(s || '').replace(/\s+/g, ' ').trim();
+const dos = n => String(n).padStart(2, '0');
+const esCedula = k => /^c.?dula$/.test(k);
+
+function desdeSerial(v, soloHora) {
+  const d = new Date(Math.round((v - 25569) * 86400000));
+  const hora = dos(d.getUTCHours()) + ':' + dos(d.getUTCMinutes()) + ':' + dos(d.getUTCSeconds());
+  if (soloHora) return hora;
+  const fecha = d.getUTCFullYear() + '-' + dos(d.getUTCMonth() + 1) + '-' + dos(d.getUTCDate());
+  return hora === '00:00:00' ? fecha : fecha + ' ' + hora;
+}
+
+function tipoDe(claves) {
+  if (claves.includes('icdcod')) return 'diagnosticos';
+  if (claves.includes('codprocedimiento')) return 'procedimientos';
+  if (claves.includes('fechacita') && claves.includes('horacita')) return 'citas';
+  return null;
+}
+
+// Lee un Excel y devuelve { tipo, columnas, filas } ya sin datos personales
+// (la cédula va aparte en '_cedula' y se convierte en código en el Apps Script).
+async function leerArchivo(archivo) {
+  const libro = XLSX.read(await archivo.arrayBuffer(), { type: 'array' });
+  const hoja = libro.Sheets[libro.SheetNames[0]];
+  const crudo = XLSX.utils.sheet_to_json(hoja, { header: 1, raw: true, defval: '' });
+  const cab = crudo[0] || [];
+  const claves = cab.map(norm);
+  const tipo = tipoDe(claves);
+  if (!tipo) throw new Error('No reconozco este archivo');
+
+  const usar = [];
+  claves.forEach((k, i) => {
+    if (!k || QUITAR.includes(k)) return;
+    usar.push({
+      i, k,
+      nombre: esCedula(k) ? '_cedula' : bonito(cab[i]),
+      fecha: k.startsWith('fecha'),
+      hora: k.startsWith('hora'),
+    });
+  });
+  const col = k => usar.findIndex(u => (k === 'cedula' ? esCedula(u.k) : u.k === k));
+
+  const filas = [];
+  for (let r = 1; r < crudo.length; r++) {
+    const f = crudo[r];
+    if (!f || f.every(v => v === '' || v === null)) continue;
+    filas.push(usar.map(u => {
+      const v = f[u.i];
+      if (typeof v === 'number' && (u.fecha || u.hora)) return desdeSerial(v, u.hora);
+      return typeof v === 'string' ? v.trim() : v;
+    }));
+  }
+
+  // Llave de cada fila, para no repetir al volver a subir.
+  const val = (f, k) => { const j = col(k); return j < 0 ? '' : String(f[j]); };
+  const veces = {};
+  const llaves = filas.map(f => {
+    let base;
+    if (tipo === 'citas') base = [val(f, 'cedula'), val(f, 'fechacita'), val(f, 'horacita'), val(f, 'servicio')];
+    else if (tipo === 'diagnosticos') base = [val(f, 'episodio'), val(f, 'icdcod'), val(f, 'servicio')];
+    else base = [val(f, 'episodio'), val(f, 'codprocedimiento'), val(f, 'servicio')];
+    const b = tipo + '|' + base.join('|');
+    veces[b] = (veces[b] || 0) + 1;
+    return tipo === 'citas' ? b : b + '|' + veces[b];
+  });
+
+  const columnas = ['_clave'].concat(usar.map(u => u.nombre));
+  return {
+    tipo,
+    columnas,
+    filas: filas.map((f, i) => [llaves[i]].concat(f)),
+    colFecha: columnas.indexOf('Fecha Cita'),
+    colEpisodio: columnas.indexOf('Episodio'),
+  };
+}
+
+// Los procedimientos no traen fecha: se la pone la cita del mismo episodio.
+function ponerFechaAProcedimientos(lotes) {
+  const citas = lotes.citas, proc = lotes.procedimientos;
+  if (!citas || !proc || proc.colFecha >= 0) return;
+  const fechaDe = {};
+  citas.filas.forEach(f => { fechaDe[String(f[citas.colEpisodio])] = f[citas.colFecha]; });
+  proc.columnas.push('Fecha Cita');
+  proc.filas.forEach(f => f.push(fechaDe[String(f[proc.colEpisodio])] || ''));
+  proc.colFecha = proc.columnas.length - 1;
+}
+
+function rango(lote) {
+  if (lote.colFecha < 0) return '—';
+  const fs = lote.filas.map(f => String(f[lote.colFecha]).slice(0, 10)).filter(Boolean).sort();
+  return fs.length ? fs[0] + ' a ' + fs[fs.length - 1] : '—';
+}
+
+async function llamar(cuerpo) {
+  const r = await fetch(URL_AS, { method: 'POST', body: JSON.stringify(cuerpo) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'Error');
+  return j;
+}
+
+// ---- Pantalla ----
+const $ = id => document.getElementById(id);
+const lotes = {};
+const claveInput = $('clave');
+claveInput.value = localStorage.getItem('informes-clave') || '';
+claveInput.addEventListener('change', () => { localStorage.setItem('informes-clave', claveInput.value); verEstado(); });
+
+function anotar(texto, clase) {
+  const d = document.createElement('div');
+  d.textContent = texto;
+  if (clase) d.className = clase;
+  $('registro').appendChild(d);
+}
+
+function pintarArchivos() {
+  const cuerpo = $('tablaArchivos').querySelector('tbody');
+  cuerpo.innerHTML = '';
+  ORDEN.forEach(t => {
+    const tr = document.createElement('tr');
+    const l = lotes[t];
+    tr.innerHTML = '<td></td><td></td><td class="num"></td><td></td>';
+    tr.children[0].textContent = l ? l.archivo : 'falta';
+    if (!l) tr.children[0].className = 'falta';
+    tr.children[1].textContent = NOMBRES[t];
+    tr.children[2].textContent = l ? l.filas.length.toLocaleString('es') : '';
+    tr.children[3].textContent = l ? rango(l) : '';
+    cuerpo.appendChild(tr);
+  });
+  $('tablaArchivos').hidden = false;
+  $('subir').disabled = !ORDEN.some(t => lotes[t]);
+}
+
+async function recibir(archivos) {
+  $('registro').innerHTML = '';
+  for (const a of archivos) {
+    try {
+      const l = await leerArchivo(a);
+      l.archivo = a.name;
+      lotes[l.tipo] = l;
+    } catch (e) {
+      anotar(a.name + ': ' + e.message, 'mal');
+    }
+  }
+  ponerFechaAProcedimientos(lotes);
+  pintarArchivos();
+}
+
+async function subir() {
+  if (!claveInput.value) { anotar('Escribe la clave primero.', 'mal'); return; }
+  localStorage.setItem('informes-clave', claveInput.value);
+  $('subir').disabled = true;
+  $('registro').innerHTML = '';
+  for (const t of ORDEN) {
+    const l = lotes[t];
+    if (!l) continue;
+    anotar('Subiendo ' + NOMBRES[t].toLowerCase() + '…');
+    try {
+      const r = await llamar({ accion: 'subir', clave: claveInput.value, tabla: t, columnas: l.columnas, filas: l.filas });
+      anotar(NOMBRES[t] + ': ' + r.nuevas + ' nuevas, ' + r.actualizadas + ' ya estaban. Total guardado: ' + r.total + '.', 'ok');
+      delete lotes[t];
+    } catch (e) {
+      anotar(NOMBRES[t] + ': ' + e.message, 'mal');
+    }
+  }
+  pintarArchivos();
+  verEstado();
+}
+
+async function verEstado() {
+  const cuerpo = $('tablaEstado').querySelector('tbody');
+  if (!claveInput.value) return;
+  try {
+    const r = await llamar({ accion: 'estado', clave: claveInput.value });
+    cuerpo.innerHTML = '';
+    ORDEN.forEach(t => {
+      const e = r.estado[t] || {};
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td></td><td class="num"></td><td></td><td></td>';
+      tr.children[0].textContent = NOMBRES[t];
+      tr.children[1].textContent = (e.filas || 0).toLocaleString('es');
+      tr.children[2].textContent = e.desde || '—';
+      tr.children[3].textContent = e.hasta || '—';
+      cuerpo.appendChild(tr);
+    });
+  } catch (e) {
+    cuerpo.innerHTML = '<tr><td colspan="4" class="mal"></td></tr>';
+    cuerpo.querySelector('td').textContent = e.message;
+  }
+}
+
+const zona = $('zona');
+zona.addEventListener('click', () => $('archivos').click());
+zona.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') $('archivos').click(); });
+$('archivos').addEventListener('change', e => recibir([...e.target.files]));
+zona.addEventListener('dragover', e => { e.preventDefault(); zona.classList.add('encima'); });
+zona.addEventListener('dragleave', () => zona.classList.remove('encima'));
+zona.addEventListener('drop', e => { e.preventDefault(); zona.classList.remove('encima'); recibir([...e.dataTransfer.files]); });
+$('subir').addEventListener('click', subir);
+verEstado();
+</script>
+</body>
+</html>
