@@ -91,6 +91,15 @@
   .meses { display:flex; gap:4px; font-size:.7rem; color:var(--suave); }
   .meses span { flex:1; text-align:center; }
   .tablaScroll { max-height:520px; overflow:auto; }
+  #cajaMetas summary { cursor:pointer; list-style:none; }
+  #cajaMetas summary::before { content:'▸ '; color:var(--verde); }
+  #cajaMetas[open] summary::before { content:'▾ '; }
+  #cajaMetas h4 { margin:18px 0 4px; color:var(--verde-osc); }
+  #cajaMetas td input { padding:6px 8px; max-width:130px; margin-left:auto; display:block; text-align:right; }
+  #cajaMetas td input.texto { max-width:none; text-align:left; margin:0; }
+  #cajaMetas td.seccion { font-weight:700; background:var(--amarillo-claro); color:var(--verde-osc); }
+  .edad { display:flex; gap:6px; align-items:center; font-weight:400; margin:0; padding:4px 10px; border:1px solid var(--linea); border-radius:20px; }
+  .edad input { width:auto; accent-color:var(--verde); }
 </style>
 </head>
 <body>
@@ -228,6 +237,25 @@
       <h3>Hojas del Excel</h3>
       <div class="fila-botones"><button type="button" class="sec" id="todas">Marcar todas</button><button type="button" class="sec" id="soloOficiales">Solo formatos oficiales</button></div>
       <div id="listaHojas" class="seccion-hojas"></div>
+    </section>
+    <section>
+      <details id="cajaMetas">
+        <summary><h3 style="display:inline">Metas del año <span id="anioMetas"></span></h3> <span class="sub">· para las hojas de «Metas y cumplimiento»</span></summary>
+        <p class="sub" style="margin:12px 0">Lo que no viene en los Excel se escribe aquí una vez al año. Se guarda por centro y año; quien tenga acceso al centro lo ve igual.</p>
+        <label>Edades que cuentan en las metas</label>
+        <div id="edadesMetas" class="fila-botones" style="margin-bottom:14px"></div>
+        <div class="rejilla"><div><label for="universoGeneral">Universo (población del grupo de edad)</label><input id="universoGeneral" inputmode="numeric" data-m="universo"></div></div>
+        <h4>Universo y meta anual por actividad <small class="falta">(si dejas el universo vacío se usa el de arriba)</small></h4>
+        <div class="tablaScroll"><table id="tablaMetas"><thead><tr><th>Actividad</th><th class="num">Universo</th><th class="num">Meta anual (No.)</th></tr></thead><tbody></tbody></table></div>
+        <h4>Actividades comunitarias</h4>
+        <table id="tablaComunitarias"><thead><tr><th>Actividad</th><th class="num">Programadas</th><th class="num">Realizadas</th><th class="num">Beneficiarios</th></tr></thead><tbody></tbody></table>
+        <h4>Vacunas</h4>
+        <table id="tablaVacunas"><thead><tr><th>Tipo de vacuna</th><th class="num">Meta</th><th class="num">Logros</th></tr></thead><tbody></tbody></table>
+        <h4>Causas de mortalidad</h4>
+        <table id="tablaMortalidad"><thead><tr><th>Causa</th><th class="num">No.</th></tr></thead><tbody></tbody></table>
+        <div class="fila-botones" style="margin-top:14px"><button type="button" id="guardarMetas">Guardar metas</button></div>
+        <div id="msgMetas" class="msg"></div>
+      </details>
     </section>
     <div class="fila-botones"><button id="descargar">Descargar informes en Excel</button></div>
     <div id="registroInf" class="msg"></div>
@@ -654,12 +682,17 @@ async function descargarInformes() {
   try {
     const r = await llamar({ accion: 'datos', desde: per.desde, hasta: per.hasta, columnas: COLUMNAS,
       centro: $('centroInf').value, etiqueta: per.etiqueta, hojas: elegidas.length });
-    const res = calcular(preparar(r.datos));
+    const prep = preparar(r.datos);
+    const res = calcular(prep);
     if (!res.nCitas) throw new Error('No hay citas guardadas entre el ' + dmy(per.desde) + ' y el ' + dmy(per.hasta) + '.');
+    const conMetas = elegidas.some(n => HOJAS.find(h => h[1] === n)[0] === 'Metas y cumplimiento');
+    const metas = conMetas ? calcularMetas(prep, edadesMetas()) : null;
+    if (conMetas && metasCargadas !== claveMetas()) await cargarMetas();
     let inst = $('instalacion').value.trim();
     if (!inst) { inst = r.nombreCentro || INSTALACIONES[res.codInst] || ''; $('instalacion').value = inst; }
     vistaProduccion(res, per);
-    const blob = await armarExcel(res, per, inst, $('responsable').value.trim(), elegidas);
+    const blob = await armarExcel(res, per, inst, $('responsable').value.trim(), elegidas, metas, leerMetas());
+    window.ultimasMetas = metas;
     const nombre = 'Informes ' + (r.centro ? inst + ' ' : '') + per.etiqueta.replace(/\//g, '-') + '.xlsx';
     bajarArchivo(blob, nombre);
     msg('registroInf', 'Listo: se descargó «' + nombre + '» con ' + elegidas.length + ' hoja' + (elegidas.length === 1 ? '' : 's') + ' y su índice.', 'ok');
@@ -667,6 +700,102 @@ async function descargarInformes() {
   } catch (e) { msg('registroInf', e.message, 'mal'); }
   finally { $('descargar').disabled = false; }
 }
+
+// ================= Metas del año =================
+function edadesMetas() {
+  const v = [...document.querySelectorAll('#edadesMetas input:checked')].map(c => c.value);
+  return v.length ? v : META_EDADES;
+}
+function pintarEdades() {
+  const guardadas = JSON.parse(localStorage.getItem('informes-edades-metas') || 'null') || META_EDADES;
+  GRUPOS.forEach(g => {
+    const l = document.createElement('label');
+    l.className = 'edad';
+    l.innerHTML = '<input type="checkbox"><span></span>';
+    l.querySelector('input').value = g;
+    l.querySelector('input').checked = guardadas.includes(g);
+    l.querySelector('span').textContent = g === '<1' ? '0-1' : g;
+    l.querySelector('input').addEventListener('change', () => localStorage.setItem('informes-edades-metas', JSON.stringify(edadesMetas())));
+    $('edadesMetas').appendChild(l);
+  });
+}
+function entrada(campo, texto) {
+  const i = document.createElement('input');
+  i.dataset.m = campo;
+  if (texto) i.className = 'texto'; else i.inputMode = 'numeric';
+  return i;
+}
+function filaInputs(tabla, etiqueta, campos, opciones = {}) {
+  const tr = document.createElement('tr');
+  const td = document.createElement('td');
+  if (opciones.seccion) { td.colSpan = campos.length + 1; td.className = 'seccion'; }
+  if (etiqueta !== null) td.textContent = etiqueta;
+  tr.appendChild(td);
+  if (opciones.seccion) { $(tabla).querySelector('tbody').appendChild(tr); return; }
+  campos.forEach(([c, texto]) => { const x = document.createElement('td'); x.appendChild(entrada(c, texto)); tr.appendChild(x); });
+  if (opciones.texto) { td.textContent = ''; td.appendChild(entrada(opciones.texto, true)); }
+  $(tabla).querySelector('tbody').appendChild(tr);
+}
+function pintarFormularioMetas() {
+  TABLAS_META.forEach(t => {
+    filaInputs('tablaMetas', t.titulo, [['', 0], ['', 0]], { seccion: true });
+    t.filas.forEach(([k, n]) => {
+      if (k === '§') filaInputs('tablaMetas', n, [['', 0], ['', 0]], { seccion: true });
+      else filaInputs('tablaMetas', n, [['filas|' + k + '|u'], ['filas|' + k + '|m']]);
+    });
+  });
+  COMUNITARIAS.forEach(n => filaInputs('tablaComunitarias', n, [['comunitarias|' + n + '|p'], ['comunitarias|' + n + '|r'], ['comunitarias|' + n + '|b']]));
+  VACUNAS_META.forEach(n => filaInputs('tablaVacunas', n, [['vacunas|' + n + '|m'], ['vacunas|' + n + '|l']]));
+  for (let i = 0; i < 5; i++) filaInputs('tablaMortalidad', null, [['mortalidad|' + i + '|n']], { texto: 'mortalidad|' + i + '|c' });
+}
+function leerMetas() {
+  const m = { filas: {}, comunitarias: {}, vacunas: {}, mortalidad: [] };
+  document.querySelectorAll('#cajaMetas input[data-m]').forEach(i => {
+    const v = i.value.trim();
+    if (!v) return;
+    const p = i.dataset.m.split('|');
+    if (p.length === 1) { m[p[0]] = v; return; }
+    const grupo = m[p[0]];
+    grupo[p[1]] = grupo[p[1]] || {};
+    grupo[p[1]][p[2]] = v;
+  });
+  m.mortalidad = Object.keys(m.mortalidad).map(k => m.mortalidad[k]);
+  return m;
+}
+function ponerMetas(m) {
+  document.querySelectorAll('#cajaMetas input[data-m]').forEach(i => {
+    const p = i.dataset.m.split('|');
+    let v = m;
+    p.forEach(k => { v = v && v[k]; });
+    i.value = v === undefined || v === null || typeof v === 'object' ? '' : v;
+  });
+}
+const anioRef = () => ($('fechaRef').value || iso(new Date())).slice(0, 4);
+const claveMetas = () => $('centroInf').value + '|' + anioRef();
+let metasCargadas = '';
+async function cargarMetas() {
+  $('anioMetas').textContent = anioRef();
+  const clave = claveMetas();
+  try {
+    const r = await llamar({ accion: 'metas', centro: $('centroInf').value, anio: anioRef() });
+    ponerMetas(r.metas || {});
+    metasCargadas = clave;
+    msg('msgMetas', '');
+  } catch (e) { msg('msgMetas', e.message, 'mal'); }
+}
+$('guardarMetas').addEventListener('click', async () => {
+  msg('msgMetas', 'Guardando…');
+  try {
+    await llamar({ accion: 'metas_guardar', centro: $('centroInf').value, anio: anioRef(), metas: leerMetas() });
+    metasCargadas = claveMetas();
+    msg('msgMetas', 'Metas ' + anioRef() + ' guardadas.', 'ok');
+  } catch (e) { msg('msgMetas', e.message, 'mal'); }
+});
+$('cajaMetas').addEventListener('toggle', () => { if ($('cajaMetas').open && metasCargadas !== claveMetas()) cargarMetas(); });
+$('centroInf').addEventListener('change', () => { if ($('cajaMetas').open) cargarMetas(); else metasCargadas = ''; });
+$('fechaRef').addEventListener('change', () => { $('anioMetas').textContent = anioRef(); if ($('cajaMetas').open && metasCargadas !== claveMetas()) cargarMetas(); });
+pintarEdades();
+pintarFormularioMetas();
 
 // ================= Centros =================
 let centrosCache = null;

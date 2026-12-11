@@ -41,7 +41,7 @@ function programaDe(cod) {
 
 const COLUMNAS = {
   citas: ['Episodio', 'Fecha Cita', 'Servicio', 'Estado', 'Pagador', 'Edad Años', 'Sexo', 'Indicador Cierre',
-    'Tipo_Cupo_Descripcion', 'GRUPO_POBLACIONAL', 'Cod_Inst', 'Prof_Aten_Nombre', 'Prof_Aten_Apellido1', 'Nom_Profe_Citado'],
+    'Tipo_Cupo_Descripcion', 'GRUPO_POBLACIONAL', 'Cod_Inst', 'Prof_Aten_Nombre', 'Prof_Aten_Apellido1', 'Nom_Profe_Citado', 'Plan'],
   diagnosticos: ['Episodio', 'Fecha Cita', 'Servicio', 'ICD Cod', 'Diagnóstico', 'Frecuencia', 'Sexo', 'Edad Años'],
   procedimientos: ['Episodio', 'Fecha Cita', 'Servicio', 'Cod Procedimiento', 'Procedimiento', 'Sexo', 'Edad Años'],
 };
@@ -103,7 +103,7 @@ function preparar(datos) {
     epi: c['Episodio'], fecha: c['Fecha Cita'].slice(0, 10), serv: c['Servicio'], vi: c['Estado'] === 'VI',
     aseg: c['Pagador'] === CSS, pag: pagadorCorto(c['Pagador']), edad: Number(c['Edad Años']), sexo: c['Sexo'],
     ind: c['Indicador Cierre'] || '(sin indicador)', cupo: c['Tipo_Cupo_Descripcion'], grupoPob: c['GRUPO_POBLACIONAL'] || '(sin grupo)',
-    codInst: c['Cod_Inst'],
+    codInst: c['Cod_Inst'], plan: c['Plan'] || '',
     prof: limpiar(c['Prof_Aten_Nombre'] ? c['Prof_Aten_Nombre'] + ' ' + c['Prof_Aten_Apellido1'] : c['Nom_Profe_Citado']) || '(sin profesional)',
   }));
   const porEpi = {};
@@ -116,7 +116,7 @@ function preparar(datos) {
   });
   const diag = aObjetos(datos.diagnosticos).map(d => {
     const c = porEpi[d['Episodio']] || {};
-    return { cie: d['ICD Cod'], nombre: limpiar(d['Diagnóstico']), serv: d['Servicio'], frec: d['Frecuencia'],
+    return { epi: d['Episodio'], cie: d['ICD Cod'], nombre: limpiar(d['Diagnóstico']), serv: d['Servicio'], frec: d['Frecuencia'],
       aseg: !!c.aseg, pag: c.pag || PAGADORES[1], vi: c.epi ? c.vi : true, morb: c.ind === 'Morbilidad',
       edad: Number(d['Edad Años']), sexo: d['Sexo'] };
   });
@@ -266,6 +266,72 @@ function calcular(d) {
   };
 }
 
+// ---------- Metas y cumplimiento (formatos de evaluación anual) ----------
+// Nuevo = «Nuevo»; Sub secuente = «Reconsulta»; «Ingreso» se cuenta aparte (no entra en ninguna).
+// % de cumplimiento = logrado ÷ meta anual. El universo y la meta se escriben a mano en la página.
+const META_EDADES = ['20-24', '25-34', '35-49', '50-59'];
+const TABLAS_META = [
+  { hoja: 'Control de salud', titulo: 'CONTROL DE SALUD', filas: [
+    ['control', 'Control de salud', 'control'], ['manip', 'Manipul. de alimentos', 'manip'],
+    ['cito', 'Citologías', 'cito'], ['higiene', 'Higiene social', 'higiene']] },
+  { hoja: 'Enfermedades crónicas', titulo: 'ENFERMEDADES CRÓNICAS', filas: [
+    ['hta', 'Hipertensión', 'I1[0-5]'], ['dm', 'Diabetes', 'E1[0-4]'], ['falci', 'Anemia falciforme', 'D57'],
+    ['§', 'TRANSMISIBLES'], ['tb', 'Tuberculosis', 'A1[5-9]'], ['vih', 'VIH/SIDA', 'B2[0-4]|Z21']] },
+  { hoja: 'Estilos de vida', titulo: 'ESTILOS DE VIDA', filas: [
+    ['tab', 'Tabaquismo', 'F17|Z72\\.0'], ['obes', 'Obesidad', 'E66'], ['disl', 'Dislipidemia', 'E78'],
+    ['alco', 'Alcoholismo', 'F10'], ['vif', 'V.I.F.', 'T74|Y0[5-7]|Z63'], ['mental', 'Salud mental', 'F(?!10|17)']] },
+  { hoja: 'Morbilidad (metas)', titulo: 'MORBILIDAD', filas: [
+    ['morb', 'Morbilidad general (consultas)', 'morb'], ['its', 'I.T.S.', 'A5[0-9]|A6[0-4]']] },
+];
+const CAUSAS_NT = [['Hipertensión arterial', 'I1[0-5]'], ['Lumbalgia', 'M54\\.[45]'], ['Diabetes', 'E1[0-4]'], ['Obesidad', 'E66']];
+const CAUSAS_T = [['Rinofaringitis', 'J00'], ['Gastroenteritis', 'A0[89]'], ['Sífilis', 'A5[0-3]'], ['Conjuntivitis', 'H10'], ['Faringitis', 'J02']];
+const VACUNAS_META = ['Td adulto', 'MR', 'Neum. conj.', 'Neum. polis.', 'Hep. A', 'Hep. B', 'Influenza', 'TdAP', 'Pfizer'];
+const COMUNITARIAS = ['Visitas domiciliarias', 'Organización de grupos', 'Actividades de promoción', 'Actividades de docencia'];
+const ESPECIALES = ['control', 'manip', 'cito', 'higiene', 'morb'];
+
+const tipoFrec = s => (/nuevo/i.test(s) ? 'N' : /reconsulta/i.test(s) ? 'S' : /ingreso/i.test(s) ? 'I' : '');
+
+function calcularMetas(d, edades) {
+  const enRango = x => edades.includes(grupoEdad(x.edad));
+  // Frecuencia de cada visita según sus diagnósticos (si alguno es Nuevo, la visita es Nueva).
+  const frecEpi = {};
+  d.diag.forEach(x => {
+    const f = tipoFrec(x.frec), a = frecEpi[x.epi];
+    if (f && (!a || f === 'N' || (f === 'S' && a === 'I'))) frecEpi[x.epi] = f;
+  });
+  const frecCita = c => tipoFrec(c.ind) || frecEpi[c.epi] || 'N';
+  const vi = d.citas.filter(c => c.vi && enRango(c));
+  const cuenta3 = lista => { const r = { N: 0, S: 0, I: 0 }; lista.forEach(f => { if (r[f] !== undefined) r[f]++; }); return r; };
+  const res = {};
+  res.control = cuenta3(vi.filter(c => /^Control (Nuevo|Reconsulta|Ingreso) Adulto/.test(c.ind)).map(frecCita));
+  res.manip = cuenta3(vi.filter(c => /MANIPULADOR/i.test(c.plan)).map(frecCita));
+  res.higiene = cuenta3(vi.filter(c => /HIGIENE SOCIAL/i.test(c.cupo)).map(frecCita));
+  res.morb = cuenta3(vi.filter(c => c.ind === 'Morbilidad').map(frecCita));
+  res.cito = cuenta3(d.proc.filter(p => p.cod === 'E0163' && enRango(p)).map(p => frecEpi[p.epi] || 'N'));
+  // Por diagnóstico: una vez por visita aunque traiga dos códigos de la misma enfermedad.
+  const diag = d.diag.filter(x => x.vi && enRango(x));
+  const porCodigo = patron => {
+    const rx = new RegExp('^(' + patron + ')');
+    const visto = {};
+    const r = { N: 0, S: 0, I: 0 };
+    diag.forEach(x => {
+      if (!rx.test(x.cie)) return;
+      const f = tipoFrec(x.frec);
+      const k = (x.epi || Math.random()) + f;
+      if (!f || visto[k]) return;
+      visto[k] = 1; r[f]++;
+    });
+    return r;
+  };
+  TABLAS_META.forEach(t => t.filas.forEach(([k, , p]) => { if (k !== '§' && !ESPECIALES.includes(k)) res[k] = porCodigo(p); }));
+  const causa = lista => lista.map(([n, p]) => { const r = porCodigo(p); return [n, r.N + r.S]; });
+  res.causasNT = causa(CAUSAS_NT);
+  res.causasT = causa(CAUSAS_T);
+  res.dosis = d.proc.filter(p => /^(MA9047|MV)/.test(p.cod) && enRango(p)).length;
+  res.edades = edades;
+  return res;
+}
+
 // ---------- Excel ----------
 const BORDE = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
 const relleno = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
@@ -353,11 +419,106 @@ const HOJAS = [
   ['Diagnósticos', 'Diagnósticos por edad', 'Diagnósticos (CIE-10) por servicio y grupo de edad'],
   ['Diagnósticos', 'Diagnósticos edad y sexo', 'Diagnósticos por grupo de edad y sexo (tipo ENO)'],
   ['Diagnósticos', 'Causas de morbilidad', 'Primeras causas de consulta de morbilidad, por sexo'],
+  ['Metas y cumplimiento', 'Control de salud', 'Control de salud, manipuladores de alimentos, citologías e higiene social'],
+  ['Metas y cumplimiento', 'Enfermedades crónicas', 'Hipertensión, diabetes, anemia falciforme, tuberculosis y VIH/SIDA'],
+  ['Metas y cumplimiento', 'Estilos de vida', 'Tabaquismo, obesidad, dislipidemia, alcoholismo, V.I.F. y salud mental'],
+  ['Metas y cumplimiento', 'Morbilidad (metas)', 'Consultas de morbilidad general e I.T.S.'],
+  ['Metas y cumplimiento', 'Actividades comunitarias', 'Programadas, realizadas, % y beneficiarios (se escriben en la página)'],
+  ['Metas y cumplimiento', 'Vacunas', 'Metas y logros por tipo de vacuna (se escriben en la página)'],
+  ['Metas y cumplimiento', 'Causas no transmisibles', 'Principales causas de morbilidad no transmisibles'],
+  ['Metas y cumplimiento', 'Causas transmisibles', 'Principales causas de morbilidad transmisibles'],
+  ['Metas y cumplimiento', 'Mortalidad', 'Principales causas de mortalidad (se escriben en la página)'],
 ];
 
-async function armarExcel(res, per, inst, responsable, elegidas) {
+// --- Hojas de metas ---
+const numero = v => (v === '' || v === null || v === undefined || isNaN(Number(v)) ? null : Number(v));
+const division = (a, b) => (a !== null && b ? a / b : '');
+function formula(f, resultado) { return { formula: f, result: resultado }; }
+function celda(ws, fila, col, valor, estilo = {}) {
+  const c = ws.getRow(fila).getCell(col);
+  c.value = valor; c.border = BORDE;
+  c.alignment = { horizontal: col === 1 ? 'left' : 'center', vertical: 'middle', wrapText: true, indent: estilo.sangria || 0 };
+  if (estilo.pct) c.numFmt = '0%';
+  if (estilo.negrita) c.font = { bold: true, color: { argb: estilo.color || 'FF000000' } };
+  if (estilo.fondo) c.fill = relleno(estilo.fondo);
+  return c;
+}
+function cabeceraCompuesta(ws, f, celdas) {
+  // celdas: [fila1, col1, fila2, col2, texto]
+  celdas.forEach(([r1, c1, r2, c2, t]) => {
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
+      const x = ws.getRow(f + r).getCell(c);
+      x.border = BORDE; x.fill = relleno(VERDE);
+      x.font = { bold: true, color: { argb: BLANCO } };
+      x.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    }
+    ws.getRow(f + r1).getCell(c1).value = t;
+    if (r2 > r1 || c2 > c1) ws.mergeCells(f + r1, c1, f + r2, c2);
+  });
+}
+function notaMetas(ws, f, metas, texto) {
+  const c = ws.getRow(f).getCell(1);
+  c.value = 'Edades: ' + metas.edades.join(', ') + '. ' + (texto || '');
+  c.font = { italic: true, size: 9, color: { argb: 'FF5A6B61' } };
+}
+
+function hojaMetaCumplimiento(wb, t, sub, metas, manual) {
+  const ws = hoja(wb, t.hoja, [30, 12, 10, 9, 10, 9, 10, 9, 12], true);
+  let f = titulo(ws, [t.titulo, sub], 9);
+  cabeceraCompuesta(ws, f, [
+    [0, 1, 2, 1, 'ACTIVIDAD'], [0, 2, 2, 2, 'UNIVERSO'], [0, 3, 1, 4, 'META ANUAL'], [0, 5, 0, 8, 'CUMPLIMIENTO DE META'],
+    [1, 5, 1, 6, 'NUEVO'], [1, 7, 1, 8, 'SUB SECUENTE'], [0, 9, 2, 9, 'INGRESOS (aparte)'],
+    [2, 3, 2, 3, 'No.'], [2, 4, 2, 4, '%'], [2, 5, 2, 5, 'No.'], [2, 6, 2, 6, '%'], [2, 7, 2, 7, 'No.'], [2, 8, 2, 8, '%']]);
+  f += 3;
+  const general = numero(manual.universo);
+  t.filas.forEach(([k, nombre]) => {
+    if (k === '§') {
+      celda(ws, f, 1, nombre, { negrita: true, fondo: AMARILLO_CLARO });
+      for (let c = 2; c <= 9; c++) celda(ws, f, c, '', { fondo: AMARILLO_CLARO });
+      ws.mergeCells(f, 1, f, 9); f++; return;
+    }
+    const m = (manual.filas || {})[k] || {};
+    const u = numero(m.u) !== null ? numero(m.u) : general;
+    const meta = numero(m.m);
+    const r = metas[k] || { N: 0, S: 0, I: 0 };
+    celda(ws, f, 1, nombre, { sangria: 1 });
+    celda(ws, f, 2, u);
+    celda(ws, f, 3, meta);
+    celda(ws, f, 4, formula('IF(N(B' + f + ')>0,C' + f + '/B' + f + ',"")', division(meta, u)), { pct: true });
+    celda(ws, f, 5, r.N);
+    celda(ws, f, 6, formula('IF(N(C' + f + ')>0,E' + f + '/C' + f + ',"")', division(r.N, meta)), { pct: true });
+    celda(ws, f, 7, r.S);
+    celda(ws, f, 8, formula('IF(N(C' + f + ')>0,G' + f + '/C' + f + ',"")', division(r.S, meta)), { pct: true });
+    celda(ws, f, 9, r.I);
+    ws.getRow(f).height = 28;
+    f++;
+  });
+  notaMetas(ws, f + 1, metas, '% de cumplimiento = logrado ÷ meta anual. Universo y meta se escriben en la página (o aquí mismo: los % se recalculan).');
+}
+
+function hojaCausas(wb, nombre, tituloHoja, sub, filas, metas, manual) {
+  const ws = hoja(wb, nombre, [44, 12, 10]);
+  let f = titulo(ws, [tituloHoja, sub], 3);
+  celda(ws, f, 1, 'Universo (población)', { negrita: true });
+  celda(ws, f, 2, numero(manual.universo));
+  const fu = f;
+  f += 2;
+  cabecera(ws, f++, ['CAUSA', 'No.', '%']);
+  const u = numero(manual.universo);
+  filas.forEach(([n, v]) => {
+    celda(ws, f, 1, n, { sangria: 1 });
+    celda(ws, f, 2, v);
+    celda(ws, f, 3, formula('IF(N($B$' + fu + ')>0,B' + f + '/$B$' + fu + ',"")', division(v, u)), { pct: true });
+    f++;
+  });
+  notaMetas(ws, f + 1, metas, 'No. = consultas nuevas + sub secuentes con ese diagnóstico. % = No. ÷ universo.');
+}
+
+async function armarExcel(res, per, inst, responsable, elegidas, metas, manual) {
+  manual = manual || {};
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Informes RDAE';
+  wb.calcProperties = { fullCalcOnLoad: true }; // los % de metas son fórmulas: Excel los recalcula al abrir
   const sub = inst + ' · ' + per.etiqueta;
   const quiere = n => !elegidas || elegidas.includes(n);
   const usadas = HOJAS.filter(h => quiere(h[1]));
@@ -475,6 +636,60 @@ async function armarExcel(res, per, inst, responsable, elegidas) {
     if (resto.length) escribirFila(ws, f++, ['', '', 'DEMÁS CAUSAS (' + resto.length + ')', ...[2, 3, 4].map(j => resto.reduce((s, r) => s + r[j], 0))]);
     const tot = [2, 3, 4].map(j => filas.reduce((s, r) => s + r[j], 0));
     escribirFila(ws, f++, ['', '', 'TOTAL', ...tot], { negrita: true, fondo: VERDE_CLARO });
+  }
+
+  if (metas) {
+    TABLAS_META.forEach(t => { if (quiere(t.hoja)) hojaMetaCumplimiento(wb, t, sub, metas, manual); });
+
+    if (quiere('Actividades comunitarias')) {
+      ws = hoja(wb, 'Actividades comunitarias', [32, 13, 13, 13, 15]);
+      f = titulo(ws, ['ACTIVIDADES COMUNITARIAS', sub], 5);
+      cabecera(ws, f++, ['ACTIVIDAD', 'PROGRAMADAS', 'REALIZADAS', '% DE CUMPLIMIENTO', 'No. DE BENEFICIARIOS']);
+      COMUNITARIAS.forEach(n => {
+        const m = (manual.comunitarias || {})[n] || {};
+        const p = numero(m.p), r = numero(m.r);
+        celda(ws, f, 1, n, { sangria: 1 }); celda(ws, f, 2, p); celda(ws, f, 3, r);
+        celda(ws, f, 4, formula('IF(N(B' + f + ')>0,C' + f + '/B' + f + ',"")', division(r, p)), { pct: true });
+        celda(ws, f, 5, numero(m.b));
+        f++;
+      });
+    }
+
+    if (quiere('Vacunas')) {
+      ws = hoja(wb, 'Vacunas', [26, 12, 12, 13]);
+      f = titulo(ws, ['VACUNAS', sub], 4);
+      cabecera(ws, f++, ['TIPO DE VACUNAS', 'METAS', 'LOGROS', 'PORCENTAJE']);
+      VACUNAS_META.forEach(n => {
+        const m = (manual.vacunas || {})[n] || {};
+        const me = numero(m.m), lo = numero(m.l);
+        celda(ws, f, 1, n, { sangria: 1 }); celda(ws, f, 2, me); celda(ws, f, 3, lo);
+        celda(ws, f, 4, formula('IF(N(B' + f + ')>0,C' + f + '/B' + f + ',"")', division(lo, me)), { pct: true });
+        f++;
+      });
+      notaMetas(ws, f + 1, metas, 'Dosis registradas en el RDAE en este período (sin tipo de vacuna): ' + metas.dosis + '.');
+    }
+
+    if (quiere('Causas no transmisibles')) hojaCausas(wb, 'Causas no transmisibles', 'PRINCIPALES CAUSAS DE MORBILIDAD NO TRANSMISIBLES', sub, metas.causasNT, metas, manual);
+    if (quiere('Causas transmisibles')) hojaCausas(wb, 'Causas transmisibles', 'PRINCIPALES CAUSAS DE MORBILIDAD TRANSMISIBLES', sub, metas.causasT, metas, manual);
+
+    if (quiere('Mortalidad')) {
+      ws = hoja(wb, 'Mortalidad', [44, 12, 10]);
+      f = titulo(ws, ['PRINCIPALES CAUSAS DE MORTALIDAD', sub], 3);
+      cabecera(ws, f++, ['CAUSA', 'No.', '%']);
+      const filas = (manual.mortalidad || []).filter(x => x && (x.c || x.n));
+      while (filas.length < 5) filas.push({ c: '', n: '' });
+      const primera = f, ultima = f + filas.length - 1;
+      const total = filas.reduce((s, x) => s + (numero(x.n) || 0), 0);
+      filas.forEach(x => {
+        celda(ws, f, 1, x.c || '', { sangria: 1 }); celda(ws, f, 2, numero(x.n));
+        celda(ws, f, 3, formula('IF(SUM($B$' + primera + ':$B$' + ultima + ')>0,B' + f + '/SUM($B$' + primera + ':$B$' + ultima + '),"")',
+          numero(x.n) !== null && total ? numero(x.n) / total : ''), { pct: true });
+        f++;
+      });
+      celda(ws, f, 1, 'TOTAL', { negrita: true, fondo: VERDE_CLARO });
+      celda(ws, f, 2, formula('SUM(B' + primera + ':B' + ultima + ')', total), { negrita: true, fondo: VERDE_CLARO });
+      celda(ws, f, 3, '', { fondo: VERDE_CLARO });
+    }
   }
 
   const buf = await wb.xlsx.writeBuffer();
