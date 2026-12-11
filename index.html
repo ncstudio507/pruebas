@@ -80,6 +80,17 @@
   .etiqueta.espera { background:var(--amarillo-claro); color:#7A5C00; }
   .etiqueta.no { background:#F6E0DE; color:var(--mal); }
   .acciones button { padding:5px 10px; font-size:.85rem; margin:2px 4px 2px 0; }
+  .centro { border-left:8px solid var(--verde); }
+  .centro .cifras { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; margin:14px 0; }
+  .centro .cifras div { background:var(--verde-claro); border-radius:10px; padding:10px 12px; }
+  .centro .cifras b { display:block; font-size:1.3rem; color:var(--verde-osc); font-variant-numeric:tabular-nums; }
+  .centro .cifras span { font-size:.85rem; color:var(--suave); }
+  .barras { display:flex; align-items:flex-end; gap:4px; height:90px; margin:8px 0 2px; }
+  .barras div { flex:1; background:var(--verde); border-radius:3px 3px 0 0; min-height:2px; position:relative; }
+  .barras div:hover { background:var(--amarillo); }
+  .meses { display:flex; gap:4px; font-size:.7rem; color:var(--suave); }
+  .meses span { flex:1; text-align:center; }
+  .tablaScroll { max-height:520px; overflow:auto; }
 </style>
 </head>
 <body>
@@ -139,7 +150,14 @@
     <div class="menu">
       <button class="opcion" data-ir="subir"><b>Subir archivos</b><span>Sube los 3 Excel del RDAE (citas, diagnósticos y procedimientos) cada vez que haya datos nuevos.</span></button>
       <button class="opcion" data-ir="informes"><b>Descargar informes</b><span>Elige el período y descarga en Excel la producción, las consultas y los demás cuadros.</span></button>
-      <button class="opcion soloAdmin oculto" data-ir="usuarios"><b>Usuarios</b><span>Crea accesos con número de teléfono, da códigos nuevos o quita el acceso.</span></button>
+    </div>
+    <div class="soloAdmin oculto">
+      <h3 style="margin:22px 0 10px">Administración</h3>
+      <div class="menu">
+        <button class="opcion" data-ir="usuarios"><b>Usuarios</b><span>Crea accesos con número de teléfono, elige su centro, da códigos nuevos o quita el acceso.</span></button>
+        <button class="opcion" data-ir="centros"><b>Centros</b><span>Cada centro con sus datos guardados, consultas por mes y su nombre en los informes.</span></button>
+        <button class="opcion" data-ir="actividad"><b>Actividad</b><span>Quién entró, quién subió información y quién descargó informes, con fecha y hora.</span></button>
+      </div>
     </div>
     <section style="margin-top:18px">
       <h3>Lo que hay guardado</h3>
@@ -176,6 +194,10 @@
     <p class="sub">Elige el período y las hojas que quieres. Se descarga un solo Excel con índice.</p>
     <section>
       <div class="rejilla">
+        <div>
+          <label for="centroInf">Centro</label>
+          <select id="centroInf"></select>
+        </div>
         <div>
           <label for="tipo">Período</label>
           <select id="tipo">
@@ -223,16 +245,62 @@
         <div><label for="nTel">Teléfono</label><input id="nTel" type="tel" inputmode="numeric" placeholder="6000-0000" required></div>
         <div><label for="nNombre">Nombre</label><input id="nNombre" type="text" required></div>
         <div><label for="nRol">Permiso</label>
-          <select id="nRol"><option value="usuario">Usuario (subir y descargar)</option><option value="admin">Administrador (también crea usuarios)</option></select></div>
-        <div style="align-self:end"><button type="submit">Crear y dar código</button></div>
+          <select id="nRol" class="selRol"><option value="usuario">Usuario (subir y descargar)</option><option value="admin">Administrador (todo)</option></select></div>
+        <div><label for="nCentro">Centro que puede ver</label><select id="nCentro" class="selCentro"></select></div>
+        <div style="align-self:end"><button type="submit" id="botonNuevo">Crear y dar código</button></div>
       </form>
       <div id="resultadoCodigo" class="msg"></div>
+    </section>
+    <section id="cajaEditar" class="oculto" style="border-color:var(--amarillo)">
+      <h3 id="tituloEditar">Editar usuario</h3>
+      <form id="fEditar" class="rejilla">
+        <div><label for="eNombre">Nombre</label><input id="eNombre" type="text" required></div>
+        <div><label for="eRol">Permiso</label>
+          <select id="eRol" class="selRol"><option value="usuario">Usuario (subir y descargar)</option><option value="admin">Administrador (todo)</option></select></div>
+        <div><label for="eCentro">Centro que puede ver</label><select id="eCentro" class="selCentro"></select></div>
+        <div style="align-self:end" class="fila-botones"><button type="submit">Guardar</button><button type="button" class="sec" id="cancelarEditar">Cancelar</button></div>
+      </form>
+      <div id="msgEditar" class="msg"></div>
     </section>
     <section>
       <h3>Personas con acceso</h3>
       <table id="tablaUsuarios">
-        <thead><tr><th>Nombre</th><th>Teléfono</th><th>Estado</th><th>Último acceso</th><th></th></tr></thead>
-        <tbody><tr><td colspan="5" class="falta">Cargando…</td></tr></tbody>
+        <thead><tr><th>Nombre</th><th>Teléfono</th><th>Centro</th><th>Estado</th><th>Último acceso</th><th></th></tr></thead>
+        <tbody><tr><td colspan="6" class="falta">Cargando…</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- ===== Centros ===== -->
+  <div id="vCentros" class="oculto">
+    <button class="volver" data-ir="menu">← Volver al menú</button>
+    <h2>Centros</h2>
+    <p class="sub">Los centros salen solos de los Excel que se suben (código de instalación). Aquí ves qué hay guardado de cada uno.</p>
+    <div id="listaCentros"><p class="falta">Cargando…</p></div>
+    <section>
+      <h3>Últimas subidas</h3>
+      <table id="tablaSubidas">
+        <thead><tr><th>Fecha</th><th>Quién</th><th>Qué subió</th></tr></thead>
+        <tbody><tr><td colspan="3" class="falta">Cargando…</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- ===== Actividad ===== -->
+  <div id="vActividad" class="oculto">
+    <button class="volver" data-ir="menu">← Volver al menú</button>
+    <h2>Actividad</h2>
+    <p class="sub">Todo lo que se hace en la página queda anotado: entradas, subidas, descargas y cambios de usuarios. Se muestran los últimos 500 movimientos.</p>
+    <section>
+      <div class="rejilla">
+        <div><label for="filtroAccion">Qué</label>
+          <select id="filtroAccion"><option value="">Todo</option><option>Subir</option><option>Descargar</option><option>Entrar</option><option>Administrar</option></select></div>
+        <div><label for="filtroTexto">Buscar (nombre, teléfono, período…)</label><input id="filtroTexto" type="search"></div>
+      </div>
+      <p id="cuentaActividad" class="sub" style="margin:12px 0 0"></p>
+      <table id="tablaActividad">
+        <thead><tr><th>Fecha</th><th>Quién</th><th>Qué</th><th>Detalle</th></tr></thead>
+        <tbody><tr><td colspan="4" class="falta">Cargando…</td></tr></tbody>
       </table>
     </section>
   </div>
@@ -266,7 +334,8 @@ function cerrarSesion() {
 }
 
 function abrirSesion(j) {
-  sesion = { token: j.token, nombre: j.nombre, rol: j.rol };
+  sesion = { token: j.token, nombre: j.nombre, rol: j.rol, centro: j.centro };
+  centrosCache = null;
   localStorage.setItem('informes-sesion', JSON.stringify(sesion));
   ['clave', 'codigo', 'nueva', 'nueva2'].forEach(id => { $(id).value = ''; });
   ir('menu');
@@ -283,11 +352,12 @@ function msg(id, texto, clase) {
 }
 
 // ================= Pantallas =================
-const VISTAS = { entrar: 'vEntrar', menu: 'vMenu', subir: 'vSubir', informes: 'vInformes', usuarios: 'vUsuarios' };
+const VISTAS = { entrar: 'vEntrar', menu: 'vMenu', subir: 'vSubir', informes: 'vInformes', usuarios: 'vUsuarios', centros: 'vCentros', actividad: 'vActividad' };
+const SOLO_ADMIN = ['usuarios', 'centros', 'actividad'];
 
 function ir(nombre, sinHistoria) {
   if (!sesion) nombre = 'entrar';
-  if (nombre === 'usuarios' && sesion.rol !== 'admin') nombre = 'menu';
+  if (SOLO_ADMIN.includes(nombre) && sesion.rol !== 'admin') nombre = 'menu';
   if (!VISTAS[nombre]) nombre = 'menu';
   Object.entries(VISTAS).forEach(([n, id]) => $(id).classList.toggle('oculto', n !== nombre));
   $('quien').classList.toggle('oculto', !sesion);
@@ -299,8 +369,10 @@ function ir(nombre, sinHistoria) {
   if (!sinHistoria && location.hash !== '#' + nombre) history.pushState(null, '', '#' + nombre);
   if (nombre === 'entrar') pasoTel();
   if (nombre === 'menu') verEstado();
-  if (nombre === 'usuarios') cargarUsuarios();
-  if (nombre === 'informes') mostrarRango();
+  if (nombre === 'usuarios') { cargarCentros(); cargarUsuarios(); }
+  if (nombre === 'informes') { cargarCentros(); mostrarRango(); }
+  if (nombre === 'centros') pintarCentros();
+  if (nombre === 'actividad') cargarActividad();
   window.scrollTo(0, 0);
 }
 window.addEventListener('popstate', () => ir(location.hash.slice(1) || 'menu', true));
@@ -494,11 +566,14 @@ async function subir() {
     if (!l) continue;
     anotar('Subiendo ' + NOMBRES[t].toLowerCase() + '…');
     try {
-      const r = await llamar({ accion: 'subir', tabla: t, columnas: l.columnas, filas: l.filas });
+      const fs = l.colFecha < 0 ? [] : l.filas.map(f => String(f[l.colFecha]).slice(0, 10)).filter(Boolean).sort();
+      const r = await llamar({ accion: 'subir', tabla: t, columnas: l.columnas, filas: l.filas,
+        archivo: l.archivo, desde: fs[0] || '', hasta: fs[fs.length - 1] || '' });
       anotar(NOMBRES[t] + ': ' + r.nuevas.toLocaleString('es-PA') + ' nuevas, ' + r.actualizadas.toLocaleString('es-PA') + ' ya estaban. Total guardado: ' + r.total.toLocaleString('es-PA') + '.', 'ok');
       delete lotes[t];
     } catch (e) { anotar(NOMBRES[t] + ': ' + e.message, 'mal'); }
   }
+  centrosCache = null;
   pintarArchivos();
 }
 
@@ -577,20 +652,127 @@ async function descargarInformes() {
   $('descargar').disabled = true;
   msg('registroInf', 'Trayendo los datos de Drive y armando el Excel…');
   try {
-    const r = await llamar({ accion: 'datos', desde: per.desde, hasta: per.hasta, columnas: COLUMNAS });
+    const r = await llamar({ accion: 'datos', desde: per.desde, hasta: per.hasta, columnas: COLUMNAS,
+      centro: $('centroInf').value, etiqueta: per.etiqueta, hojas: elegidas.length });
     const res = calcular(preparar(r.datos));
     if (!res.nCitas) throw new Error('No hay citas guardadas entre el ' + dmy(per.desde) + ' y el ' + dmy(per.hasta) + '.');
     let inst = $('instalacion').value.trim();
-    if (!inst) { inst = INSTALACIONES[res.codInst] || ''; $('instalacion').value = inst; }
+    if (!inst) { inst = r.nombreCentro || INSTALACIONES[res.codInst] || ''; $('instalacion').value = inst; }
     vistaProduccion(res, per);
     const blob = await armarExcel(res, per, inst, $('responsable').value.trim(), elegidas);
-    const nombre = 'Informes ' + per.etiqueta.replace(/\//g, '-') + '.xlsx';
+    const nombre = 'Informes ' + (r.centro ? inst + ' ' : '') + per.etiqueta.replace(/\//g, '-') + '.xlsx';
     bajarArchivo(blob, nombre);
     msg('registroInf', 'Listo: se descargó «' + nombre + '» con ' + elegidas.length + ' hoja' + (elegidas.length === 1 ? '' : 's') + ' y su índice.', 'ok');
     window.ultimoInforme = res;
   } catch (e) { msg('registroInf', e.message, 'mal'); }
   finally { $('descargar').disabled = false; }
 }
+
+// ================= Centros =================
+let centrosCache = null;
+const num = n => Number(n || 0).toLocaleString('es-PA');
+
+async function cargarCentros(forzar) {
+  if (!centrosCache || forzar) {
+    try { centrosCache = await llamar({ accion: 'centros' }); }
+    catch (e) { centrosCache = null; return null; }
+  }
+  const lista = centrosCache.centros;
+  // Opciones de centro en Informes.
+  const sel = $('centroInf');
+  const antes = sel.value || localStorage.getItem('informes-centro') || '';
+  sel.innerHTML = '';
+  const todos = sesion.rol === 'admin' || sesion.centro === 'TODOS';
+  if (todos && lista.length !== 1) sel.add(new Option('Todos los centros juntos', ''));
+  lista.forEach(c => sel.add(new Option(c.nombre + ' (' + c.codigo + ')', c.codigo)));
+  if ([...sel.options].some(o => o.value === antes)) sel.value = antes;
+  // Opciones de centro para usuarios.
+  document.querySelectorAll('.selCentro').forEach(s => {
+    const v = s.value;
+    s.innerHTML = '';
+    s.add(new Option('Todos los centros', 'TODOS'));
+    lista.forEach(c => s.add(new Option(c.nombre + ' (' + c.codigo + ')', c.codigo)));
+    if ([...s.options].some(o => o.value === v)) s.value = v;
+  });
+  return centrosCache;
+}
+$('centroInf').addEventListener('change', e => {
+  localStorage.setItem('informes-centro', e.target.value);
+  const c = centrosCache && centrosCache.centros.find(x => x.codigo === e.target.value);
+  if (c) { $('instalacion').value = c.nombre; localStorage.setItem('informes-instalacion', c.nombre); }
+});
+
+async function pintarCentros() {
+  const caja = $('listaCentros');
+  caja.innerHTML = '<p class="falta">Contando los datos de cada centro…</p>';
+  const r = await cargarCentros(true);
+  if (!r) { caja.innerHTML = '<p class="mal">No se pudieron leer los centros.</p>'; return; }
+  caja.innerHTML = '';
+  if (!r.centros.length) caja.innerHTML = '<p class="falta">Todavía no hay datos subidos.</p>';
+  r.centros.forEach(c => {
+    const s = document.createElement('section');
+    s.className = 'centro';
+    s.innerHTML = '<h3></h3><p class="sub" style="margin:0"></p><div class="cifras"></div><b style="font-size:.9rem;color:var(--verde-osc)">Consultas atendidas por mes</b><div class="barras"></div><div class="meses"></div>' +
+      '<div class="fila-botones" style="margin-top:14px"><button type="button" class="informe">Sacar informes de este centro</button><button type="button" class="sec renombrar">Cambiar nombre en los informes</button></div>';
+    s.querySelector('h3').textContent = c.nombre;
+    s.querySelector('p').textContent = 'Código ' + c.codigo + (c.nombreExcel && c.nombreExcel !== c.nombre ? ' · En el Excel: ' + c.nombreExcel : '') +
+      ' · Datos del ' + (c.desde ? dmy(c.desde) : '—') + ' al ' + (c.hasta ? dmy(c.hasta) : '—');
+    [['Citas', c.citas], ['Atendidas (VI)', c.atendidas], ['Pacientes distintos', c.pacientes], ['Diagnósticos', c.diagnosticos], ['Procedimientos', c.procedimientos]]
+      .forEach(([t, v]) => { const d = document.createElement('div'); d.innerHTML = '<b></b><span></span>'; d.querySelector('b').textContent = num(v); d.querySelector('span').textContent = t; s.querySelector('.cifras').appendChild(d); });
+    const meses = Object.keys(c.meses || {}).filter(Boolean).sort().slice(-12);
+    const max = Math.max(1, ...meses.map(m => c.meses[m][1]));
+    meses.forEach(m => {
+      const b = document.createElement('div');
+      b.style.height = Math.round(c.meses[m][1] / max * 100) + '%';
+      b.title = MESES[Number(m.slice(5, 7)) - 1] + ' ' + m.slice(0, 4) + ': ' + num(c.meses[m][1]) + ' atendidas de ' + num(c.meses[m][0]) + ' citas';
+      s.querySelector('.barras').appendChild(b);
+      const e = document.createElement('span'); e.textContent = MESES[Number(m.slice(5, 7)) - 1].slice(0, 3); s.querySelector('.meses').appendChild(e);
+    });
+    s.querySelector('.informe').addEventListener('click', () => {
+      localStorage.setItem('informes-centro', c.codigo);
+      $('instalacion').value = c.nombre; localStorage.setItem('informes-instalacion', c.nombre);
+      ir('informes');
+    });
+    s.querySelector('.renombrar').addEventListener('click', async () => {
+      const n = prompt('Nombre del centro en los informes (déjalo vacío para usar el del Excel):', c.nombre);
+      if (n === null) return;
+      try { await llamar({ accion: 'centro_nombre', codigo: c.codigo, nombre: n }); pintarCentros(); } catch (e) { alert(e.message); }
+    });
+    caja.appendChild(s);
+  });
+  const cuerpo = $('tablaSubidas').querySelector('tbody');
+  cuerpo.innerHTML = '';
+  if (!r.ultimasSubidas.length) cuerpo.innerHTML = '<tr><td colspan="3" class="falta">Todavía no hay subidas anotadas.</td></tr>';
+  r.ultimasSubidas.forEach(f => {
+    const tr = document.createElement('tr');
+    [f.fecha, f.nombre, f.detalle].forEach(v => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+    cuerpo.appendChild(tr);
+  });
+}
+
+// ================= Actividad =================
+let actividad = [];
+async function cargarActividad() {
+  const cuerpo = $('tablaActividad').querySelector('tbody');
+  cuerpo.innerHTML = '<tr><td colspan="4" class="falta">Cargando…</td></tr>';
+  try { actividad = (await llamar({ accion: 'actividad', limite: 500 })).filas; pintarActividad(); }
+  catch (e) { cuerpo.innerHTML = '<tr><td colspan="4" class="mal"></td></tr>'; cuerpo.querySelector('td').textContent = e.message; }
+}
+function pintarActividad() {
+  const que = $('filtroAccion').value, txt = $('filtroTexto').value.trim().toLowerCase();
+  const filas = actividad.filter(f => (!que || f[3] === que) && (!txt || f.join(' ').toLowerCase().includes(txt)));
+  const cuerpo = $('tablaActividad').querySelector('tbody');
+  cuerpo.innerHTML = '';
+  if (!filas.length) cuerpo.innerHTML = '<tr><td colspan="4" class="falta">Nada que mostrar.</td></tr>';
+  filas.forEach(f => {
+    const tr = document.createElement('tr');
+    [f[0], (f[2] || '') + (f[1] ? ' · ' + telBonito(f[1]) : ''), f[3], f[4]].forEach(v => { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+    cuerpo.appendChild(tr);
+  });
+  $('cuentaActividad').textContent = filas.length + ' movimiento' + (filas.length === 1 ? '' : 's');
+}
+$('filtroAccion').addEventListener('change', pintarActividad);
+$('filtroTexto').addEventListener('input', pintarActividad);
 
 pintarListaHojas();
 guardarCampo('instalacion', INSTALACIONES['0702210801']);
@@ -623,18 +805,29 @@ async function cargarUsuarios() {
   try {
     const r = await llamar({ accion: 'usuarios' });
     cuerpo.innerHTML = '';
-    if (!r.usuarios.length) cuerpo.innerHTML = '<tr><td colspan="5" class="falta">Todavía no hay usuarios.</td></tr>';
+    if (!r.usuarios.length) cuerpo.innerHTML = '<tr><td colspan="6" class="falta">Todavía no hay usuarios.</td></tr>';
+    const nombreDe = cod => { const c = centrosCache && centrosCache.centros.find(x => x.codigo === cod); return cod === 'TODOS' ? 'Todos' : (c ? c.nombre : cod); };
     r.usuarios.forEach(u => {
       const tr = document.createElement('tr');
-      tr.innerHTML = '<td></td><td></td><td><span class="etiqueta"></span></td><td></td><td class="acciones"></td>';
+      tr.innerHTML = '<td></td><td></td><td></td><td><span class="etiqueta"></span></td><td></td><td class="acciones"></td>';
       tr.children[0].textContent = u.nombre + (u.rol === 'admin' ? ' (admin)' : '');
       tr.children[1].textContent = telBonito(u.tel);
+      tr.children[2].textContent = nombreDe(u.centro);
       const et = tr.querySelector('.etiqueta');
       et.textContent = u.estado;
       if (u.estado !== 'Activo') et.classList.add(u.estado === 'Desactivado' ? 'no' : 'espera');
-      tr.children[3].textContent = u.ultimo || '—';
-      const acc = tr.children[4];
+      tr.children[4].textContent = u.ultimo || '—';
+      const acc = tr.children[5];
       const boton = (texto, clase, fn) => { const b = document.createElement('button'); b.textContent = texto; b.className = clase; b.addEventListener('click', fn); acc.appendChild(b); };
+      boton('Editar', 'sec', () => {
+        editando = u.tel;
+        $('tituloEditar').textContent = 'Editar a ' + u.nombre + ' (' + telBonito(u.tel) + ')';
+        $('eNombre').value = u.nombre; $('eRol').value = u.rol === 'admin' ? 'admin' : 'usuario';
+        $('eCentro').value = [...$('eCentro').options].some(o => o.value === u.centro) ? u.centro : 'TODOS';
+        msg('msgEditar', '');
+        $('cajaEditar').classList.remove('oculto');
+        $('cajaEditar').scrollIntoView({ behavior: 'smooth' });
+      });
       boton('Nuevo código', 'sec', async () => {
         if (!confirm('¿Dar un código nuevo a ' + u.nombre + '? Su contraseña actual dejará de servir hasta que cree otra.')) return;
         try { mostrarCodigo(await llamar({ accion: 'usuario_codigo', tel: u.tel })); cargarUsuarios(); window.scrollTo(0, 0); }
@@ -651,18 +844,36 @@ async function cargarUsuarios() {
       cuerpo.appendChild(tr);
     });
   } catch (e) {
-    cuerpo.innerHTML = '<tr><td colspan="5" class="mal"></td></tr>';
+    cuerpo.innerHTML = '<tr><td colspan="6" class="mal"></td></tr>';
     cuerpo.querySelector('td').textContent = e.message;
   }
 }
+
+let editando = '';
+$('cancelarEditar').addEventListener('click', () => $('cajaEditar').classList.add('oculto'));
+$('fEditar').addEventListener('submit', async e => {
+  e.preventDefault();
+  msg('msgEditar', 'Guardando…');
+  try {
+    await llamar({ accion: 'usuario_editar', tel: editando, nombre: $('eNombre').value, rol: $('eRol').value, centro: $('eCentro').value });
+    $('cajaEditar').classList.add('oculto');
+    cargarUsuarios();
+  } catch (err) { msg('msgEditar', err.message, 'mal'); }
+});
+// Un administrador ve todos los centros: el selector de centro solo aplica a usuarios.
+document.querySelectorAll('.selRol').forEach(s => s.addEventListener('change', () => {
+  const c = s.id === 'nRol' ? $('nCentro') : $('eCentro');
+  if (s.value === 'admin') c.value = 'TODOS';
+  c.disabled = s.value === 'admin';
+}));
 
 $('fNuevo').addEventListener('submit', async e => {
   e.preventDefault();
   msg('resultadoCodigo', 'Creando…');
   try {
-    const j = await llamar({ accion: 'usuario_nuevo', tel: $('nTel').value, nombre: $('nNombre').value, rol: $('nRol').value });
+    const j = await llamar({ accion: 'usuario_nuevo', tel: $('nTel').value, nombre: $('nNombre').value, rol: $('nRol').value, centro: $('nCentro').value });
     mostrarCodigo(j);
-    $('nTel').value = ''; $('nNombre').value = ''; $('nRol').value = 'usuario';
+    $('nTel').value = ''; $('nNombre').value = ''; $('nRol').value = 'usuario'; $('nCentro').disabled = false;
     cargarUsuarios();
   } catch (err) { msg('resultadoCodigo', err.message, 'mal'); }
 });
