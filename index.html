@@ -29,6 +29,11 @@
   #registro div { padding:2px 0; }
   .ok { color:var(--ok); } .mal { color:var(--mal); }
   .falta { color:var(--suave); font-style:italic; }
+  .rejilla { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; }
+  select, input[type=date], input[type=text] { width:100%; padding:10px 12px; border:1px solid var(--linea); border-radius:8px; font:inherit; background:#fff; }
+  #registroInf { margin-top:12px; font-size:.95rem; }
+  #vistaProduccion table { font-size:.85rem; }
+  #vistaProduccion td.num, #vistaProduccion th.num { text-align:right; }
 </style>
 </head>
 <body>
@@ -53,6 +58,39 @@
     </table>
     <button id="subir" disabled>Subir a Drive</button>
     <div id="registro"></div>
+  </section>
+
+  <section>
+    <h2>Sacar informes</h2>
+    <div class="rejilla">
+      <div>
+        <label for="tipo">Período</label>
+        <select id="tipo">
+          <option value="semana">Semana (lunes a domingo)</option>
+          <option value="quincena">Quincena</option>
+          <option value="mes" selected>Mes</option>
+          <option value="trimestre">Trimestre</option>
+          <option value="semestre">Semestre (ene–jun / jul–dic)</option>
+          <option value="anio">Año completo</option>
+        </select>
+      </div>
+      <div>
+        <label for="fechaRef">Cualquier día dentro del período</label>
+        <input id="fechaRef" type="date">
+      </div>
+      <div>
+        <label for="instalacion">Instalación</label>
+        <input id="instalacion" type="text">
+      </div>
+      <div>
+        <label for="responsable">Responsable</label>
+        <input id="responsable" type="text">
+      </div>
+    </div>
+    <p id="rangoTexto" class="sub" style="margin:12px 0 0"></p>
+    <button id="descargar">Descargar informes en Excel</button>
+    <div id="registroInf"></div>
+    <div id="vistaProduccion"></div>
   </section>
 
   <section>
@@ -260,6 +298,10 @@ async function verEstado() {
       tr.children[3].textContent = e.hasta || '—';
       cuerpo.appendChild(tr);
     });
+    // El día de referencia de los informes arranca en el último día con datos.
+    const ultimo = (r.estado.citas || {}).hasta;
+    const ref = document.getElementById('fechaRef');
+    if (ultimo && ref && !ref.dataset.tocado) { ref.value = ultimo.slice(0, 10); if (window.mostrarRango) mostrarRango(); }
   } catch (e) {
     cuerpo.innerHTML = '<tr><td colspan="4" class="mal"></td></tr>';
     cuerpo.querySelector('td').textContent = e.message;
@@ -276,5 +318,7 @@ zona.addEventListener('drop', e => { e.preventDefault(); zona.classList.remove('
 $('subir').addEventListener('click', subir);
 verEstado();
 </script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="informes.js"></script>
 </body>
 </html>
